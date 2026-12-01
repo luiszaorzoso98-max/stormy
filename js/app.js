@@ -12,11 +12,12 @@ import { MODO_NORMAL, NIMBO, PERSONALIDADES, conEstilo, conPersonalidad, reaccio
 import {
   CATALOGO, COFRES, COFRE_GRATIS, COLECCIONABLES, DE_COFRE, PACKS, TEMPORADAS, GARANTIA, aLaVenta, RAREZAS, TIPOS, abrirCofre as abreCofreTienda, aplicaComodin, cofre, cofresGratis,
   BONO_NIVEL, CHAT, bonosNivel, chatHoy, comprar, destacadoDe, enTienda, equipar, estadoColeccion, garantiaEn, objeto, premioChat, premioCuriosidad,
-  coleccionDe, previsualiza, puedeComprarComodin, puedeSalir, tiendaVacia, vistaPuedeSalir,
+  coleccionDe, concede, previsualiza, puedeComprarComodin, puedeSalir, tiendaVacia, vistaPuedeSalir,
 } from './tienda.js';
 import { capacidad, muestraAviso, pidePermiso, recogePendientes } from './avisos.js';
 import { faseLunar } from './cielo.js';
 import { domingoDe, parteSemanal } from './semana.js';
+import { RAYOS_SEMANA_ACERTADA, aciertos, calibra, pronosticoFiable, resultadoDe, sellaPredicciones, semanasAcertadas } from './aciertos.js';
 import { GUIAS, ORDEN_GUIAS, detectaNavegador, enlaceChrome, esLocal, parametrosPermitidos } from './navegador.js';
 import {
   PARENTESCOS, RELACIONES, aCodigo, aCodigoCorto, aCopia, deCualquierCodigo, ofrecerTraspaso, tieneDatos, borrarTodo, cargar, casaDe, deCodigo, deCopia, diasPendientes, ejemplo, entradaVacia,
@@ -424,7 +425,10 @@ function vistaHoy() {
   const m = motor();
   const entrada = st.entradas[hoy];
   // Con el parte ya registrado, la previsión se calcula sin mirarlo: así "preveía" es una comparación honesta.
-  const p = m.pronostico(hoy, entrada ? hoy : null);
+  const p0 = m.pronostico(hoy, entrada ? hoy : null);
+  // Si Stormy ya había apostado por hoy, manda esa apuesta (es la que se ve en el calendario y la que se comprueba).
+  const apuesta = st.predicciones?.[hoy];
+  const p = { ...p0, tiempo: apuesta?.t ?? p0.tiempo, fiabilidad: calibra(apuesta?.f ?? p0.fiabilidad, aciertos(st, hoy)) };
   const t = entrada?.animo ?? p.tiempo;
   const perfil = st.perfil;
   const dias = m.dias;
@@ -531,6 +535,7 @@ function hojaRegistro() {
     <div class="hoja-cuerpo">
       <h2>${esHoy ? '¿Qué tiempo ha hecho hoy en casa?' : '¿Qué tiempo hizo en casa?'}</h2>
       <p class="fecha">${fechaLarga(b.dia)}</p>
+      ${lineaApuesta(b)}
       <div class="selector">
         <div class="fichas">${ORDEN_TIEMPOS.map((t) => `<button type="button" class="${b.animo === t ? 'on' : b.animo ? 'off' : ''}" style="--tinte:${TIEMPOS[t].tinte}" aria-label="${TIEMPOS[t].titulo}" aria-pressed="${b.animo === t}" data-accion="elegirTiempo" data-t="${t}">${ficha(t, 54)}</button>`).join('')}</div>
         <p class="${b.animo ? 'elegido' : ''}">${b.animo ? `${TIEMPOS[b.animo].titulo} · ${TIEMPOS[b.animo].desc} · guardado` : 'Toca el que más se parezca al día: se guarda al momento'}</p>
@@ -540,6 +545,15 @@ function hojaRegistro() {
 }
 
 /** Vuelca el borrador del registro en los datos reales. En modo demostración no se guarda nada. */
+/** «Stormy preveía ⛅ · Acertó»: en la hoja de registro de un día con apuesta guardada. */
+function lineaApuesta(b) {
+  const apuesta = E().predicciones?.[b.dia];
+  if (!apuesta) return '';
+  const res = b.animo ? resultadoDe(apuesta, { animo: b.animo, orientativo: b.orientativo }) : 'pendiente';
+  const fin = res && res !== 'pendiente' ? ` · <b class="resultado-${res}">${SIGNO_RESULTADO[res]} ${mayus(TEXTO_RESULTADO[res])}</b>` : '';
+  return `<p class="apuesta-dia">${ficha(apuesta.t, 22)}<span>Stormy preveía <b>${TIEMPOS[apuesta.t].titulo.toLowerCase()}</b>${fin}</span></p>`;
+}
+
 function guardaBorrador() {
   const b = ui.borrador;
   if (!b?.animo || demo) return;
@@ -549,6 +563,7 @@ function guardaBorrador() {
   };
   if (b.regla && (!real.perfil.ultimaRegla || b.dia > real.perfil.ultimaRegla)) real.perfil.ultimaRegla = b.dia;
   if (!salva()) avisa('No se ha podido guardar en este navegador');
+  sella();
 }
 
 /** ¿Con este día se ha cerrado su semana (de lunes a domingo) o su mes? */
@@ -1180,6 +1195,9 @@ function hojaAviso() {
 
 // ---------- Calendario ----------
 
+const SIGNO_RESULTADO = { exacto: '✓', cerca: '≈', fallo: '✗' };
+const TEXTO_RESULTADO = { exacto: 'acertó', cerca: 'rozó', fallo: 'falló' };
+
 function vistaCalendario() {
   const st = E();
   const hoy = hoyIso();
@@ -1201,6 +1219,7 @@ function vistaCalendario() {
   let celdas = '<i></i>'.repeat(hueco);
   const delMes = [];
   let orientativos = 0;
+  let conApuestas = false;
   for (let i = 0; i < numDias; i++) {
     const iso = aIso(n0 + i);
     const e = st.entradas[iso];
@@ -1209,9 +1228,12 @@ function vistaCalendario() {
     const futuro = iso > hoy;
     const regla = sigue ? marcaRegla(m, iso, registradas) : null;
     const luz = lunesRecien != null && n0 + i >= lunesRecien && n0 + i < lunesRecien + 7;
-    celdas += `<button type="button" class="dia ${iso === hoy ? 'es-hoy' : ''} ${futuro ? 'futuro' : ''} ${e?.orientativo ? 'orientativo' : ''} ${recien?.dia === iso ? 'recien' : ''} ${luz ? 'fila-luz' : ''} ${regla ? `regla-${regla}` : ''}" ${futuro ? 'disabled' : ''} data-accion="abrirRegistro" data-dia="${iso}"
-      aria-label="${fecha(iso, { day: 'numeric', month: 'long' })}: ${e ? `${TIEMPOS[e.animo].titulo}${e.orientativo ? ', apuntado de memoria' : ''}` : futuro ? 'día futuro' : 'sin registrar'}${regla ? `, regla ${regla}` : ''}">
-      <span>${i + 1}</span>${e ? ficha(e.animo, 34) : `<span class="vacio">${iso === hoy ? ICONOS.mas : ''}</span>`}</button>`;
+    const apuesta = st.predicciones?.[iso];
+    const res = resultadoDe(apuesta, e);
+    if (apuesta) conApuestas = true;
+    celdas += `<button type="button" class="dia ${iso === hoy ? 'es-hoy' : ''} ${futuro ? 'futuro' : ''} ${e?.orientativo ? 'orientativo' : ''} ${recien?.dia === iso ? 'recien' : ''} ${luz ? 'fila-luz' : ''} ${regla ? `regla-${regla}` : ''} ${apuesta && !e ? 'con-apuesta' : ''}" ${futuro ? 'disabled' : ''} data-accion="abrirRegistro" data-dia="${iso}"
+      aria-label="${fecha(iso, { day: 'numeric', month: 'long' })}: ${e ? `${TIEMPOS[e.animo].titulo}${e.orientativo ? ', apuntado de memoria' : ''}` : futuro ? 'día futuro' : 'sin registrar'}${regla ? `, regla ${regla}` : ''}${apuesta ? `, Stormy preveía ${TIEMPOS[apuesta.t].titulo.toLowerCase()}${res && res !== 'pendiente' ? `: ${TEXTO_RESULTADO[res]}` : ''}` : ''}">
+      <span>${i + 1}</span>${e ? `${ficha(e.animo, 34)}${res && res !== 'pendiente' ? `<i class="marca-acierto ${res}" aria-hidden="true">${SIGNO_RESULTADO[res]}</i>` : ''}` : apuesta && iso !== hoy ? `<span class="fantasma">${ficha(apuesta.t, 34)}</span>` : `<span class="vacio">${iso === hoy ? ICONOS.mas : ''}</span>`}</button>`;
   }
 
   // Mes de ejemplo: se ve solo mientras se mantiene pulsado el botón. No guarda nada.
@@ -1251,6 +1273,7 @@ function vistaCalendario() {
       </div>
     </article>
     ${tarjeta(`<h3>Resumen del mes</h3>${resumen}`)}
+    ${conApuestas ? `<p class="leyenda leyenda-apuestas"><span><i class="muestra-fantasma"></i>Previsión de Stormy</span><span><i class="marca-acierto exacto">${SIGNO_RESULTADO.exacto}</i>Acertó</span><span><i class="marca-acierto cerca">${SIGNO_RESULTADO.cerca}</i>Rozó</span><span><i class="marca-acierto fallo">${SIGNO_RESULTADO.fallo}</i>Falló</span></p>` : ''}
     ${orientativos ? '<p class="leyenda"><span><i class="marca-orientativo"></i> Apuntado de memoria</span></p>' : ''}
   </main>`;
 }
@@ -1369,7 +1392,7 @@ function hojaTema() {
     factores: () => factores(m, 6),
     detalle: () => factores(m, 20) + automaticos(m),
     ciclo: () => mapaCiclo(m),
-    precision: () => precision(m),
+    precision: () => aciertosReales(fuente) + precision(m),
     semanas: () => semanas(m),
     resumen: () => resumenCasa(m, fuente, abierto),
     horoscopo: () => horoscopo(st),
@@ -1446,6 +1469,19 @@ function mapaCiclo(m) {
        <p class="mini">Ciclo de ${m.duracion} días. Es el tiempo medio en casa en cada fase, no una regla sobre nadie; con un solo mes es una primera foto.</p>`
     : '<p class="nota">El ciclo menstrual se puede añadir en Ajustes, si lo veis necesario.</p>';
   return tarjeta(encabezado('ciclo', 'Mapa del ciclo', 'Tiempo medio en casa en cada fase') + cuerpo);
+}
+
+function aciertosReales(st) {
+  const a = aciertos(st, hoyIso());
+  if (!a.total) {
+    return tarjeta(`${encabezado('diana', 'Aciertos de Stormy', 'Sus apuestas, comprobadas día a día')}
+      <p class="nota">Cuando el pronóstico sea fiable de verdad, Stormy apostará por los próximos 7 días. Se verán en el calendario y aquí irá su marcador.</p>`);
+  }
+  return tarjeta(`${encabezado('diana', 'Aciertos de Stormy', `Últimos ${a.total} días apostados`)}
+    <div class="cifras"><div><b>${pct(a.exacto)}</b><small>acierto exacto</small></div><div><b>${pct(a.cercano)}</b><small>acierta o roza</small></div><div><b>${a.racha}</b><small>${a.racha === 1 ? 'día seguido' : 'días seguidos'} sin fallar</small></div></div>
+    <p class="mini sin-margen">Acierta o roza, semana a semana</p>
+    <div class="barras barras-aciertos">${a.semanas.map((s) => `<div><span class="col"><i style="height:${s.total ? (s.cercanos / s.total) * 78 : 0}%"></i><b style="bottom:${s.total ? (s.cercanos / s.total) * 78 : 0}%">${s.total ? pct(s.cercanos / s.total) : '—'}</b></span><small>${fecha(s.lunes, { day: 'numeric', month: 'short' })}</small></div>`).join('')}</div>
+    <p class="mini">Stormy apuesta cada día antes de las 00:00 y ya no puede cambiarla. Aquí se compara con lo que apuntasteis. ${a.real ? 'Con estos datos se ajusta el porcentaje de fiabilidad.' : `Con ${14 - a.total > 0 ? `${14 - a.total} días comprobados más` : 'unos días más'}, este marcador ajustará la fiabilidad.`}</p>`);
 }
 
 function precision(m) {
@@ -2656,6 +2692,23 @@ globalThis.stormyRecibe = (respuestas) => {
   if (ok) nativo('respuestasRecibidas', { dias });
   return dias;
 };
+// Apuestas de Stormy: al abrir la app y al guardar un parte se rehacen las de mañana en adelante (si es fiable)
+// y se premian las semanas enteras sin fallar. En la demostración no se guarda nada.
+function sella() {
+  if (demo || !real.perfil.alta) return;
+  const hoy = hoyIso();
+  const cambios = sellaPredicciones(real, motorDe(real), hoy);
+  let t = real.tienda;
+  let total = 0;
+  for (const lunes of semanasAcertadas(real, hoy)) {
+    const r = concede(t, { clave: `semana-acertada-${lunes}`, dia: hoy, motivo: 'Semana sin fallos de Stormy', cantidad: RAYOS_SEMANA_ACERTADA });
+    t = r.tienda;
+    total += r.cantidad;
+  }
+  if (total) regala({ tienda: t, cantidad: total }, 'Stormy acertó la semana');
+  else if (cambios) salva();
+}
+
 // Parte semanal del domingo (20:30) en la app nativa: se prepara al abrir la app con el pronóstico del momento,
 // y solo si el pronóstico es fiable de verdad. Si deja de serlo o se apagan los avisos, se quita.
 const HORA_SEMANA = '20:30';
@@ -2666,7 +2719,8 @@ function programaSemana() {
   let domingo = domingoDe(hoyIso());
   const [h, m] = HORA_SEMANA.split(':').map(Number);
   if (domingo === hoyIso() && ahora.getHours() * 60 + ahora.getMinutes() >= h * 60 + m) domingo = domingoDe(aIso(aNum(domingo) + 1));
-  const parte = p.alta && p.avisoActivo ? parteSemanal(motorDe(real), domingo, p.apodo) : null;
+  const mo = motorDe(real);
+  const parte = p.alta && p.avisoActivo ? parteSemanal(mo, domingo, p.apodo, pronosticoFiable(mo, real, hoyIso())) : null;
   if (parte) nativo('programarSemana', { ...parte, hora: HORA_SEMANA });
   else nativo('cancelarSemana');
 }
@@ -2694,6 +2748,7 @@ document.addEventListener('visibilitychange', async () => {
   }
   ofreceRecuperacion();
   usaComodinSiToca();
+  sella();
   programaSemana();
 });
 
@@ -2716,6 +2771,7 @@ pinta();
 if (!demo && real.perfil.alta && !real.perfil.recorrido && !PARAMETROS.has('hoja')) empiezaRecorrido();
 usaComodinSiToca();
 bonosPendientes();
+sella();
 programaSemana();
 vuelcaPendientes().then(() => {
   // Si se abre directamente el registro (enlace del aviso), no se interrumpe con la oferta de días pendientes.

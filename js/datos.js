@@ -1,6 +1,7 @@
 // Guardado local. Todo vive en el navegador de este dispositivo: no hay servidor ni cuentas.
 // La copia de seguridad y el código de traspaso los genera y los guarda la propia persona; nada sale solo.
-import { aIso, aNum, diaSemana, fase, hoyIso, rayosDe } from './motor.js';
+import { Motor, aIso, aNum, diaSemana, fase, hoyIso, rayosDe } from './motor.js';
+import { VERSION_ALGORITMO, normalizaPredicciones, sellaPredicciones } from './aciertos.js';
 import { ETIQUETAS } from './contenido.js';
 import { normalizaTienda, rachaProtegida, saldo, tiendaVacia } from './tienda.js';
 
@@ -34,7 +35,7 @@ export const entradaVacia = () => ({
   animo: null, sueno: null, estres: null, juntos: null, manana: null, etiquetas: [], nota: '', regla: false, orientativo: false,
 });
 
-export const estadoVacio = () => ({ perfil: perfilVacio(), entradas: {}, tienda: tiendaVacia() });
+export const estadoVacio = () => ({ perfil: perfilVacio(), entradas: {}, tienda: tiendaVacia(), predicciones: {} });
 
 const ES_DIA = /^\d{4}-\d{2}-\d{2}$/;
 const ES_HORA = /^\d{2}:\d{2}$/;
@@ -97,7 +98,8 @@ export function normaliza(e, hoy = hoyIso()) {
     if (n) entradas[dia] = n;
   }
   // La tienda (objetos, rayos gastados, cofres): los estados antiguos no tenían, así que nace vacía.
-  return { perfil, entradas, tienda: normalizaTienda(e?.tienda) };
+  // Las predicciones guardadas (aciertos de Stormy): los estados antiguos no tenían.
+  return { perfil, entradas, tienda: normalizaTienda(e?.tienda), predicciones: normalizaPredicciones(e?.predicciones) };
 }
 
 let memoria = null; // respaldo si el navegador no deja usar localStorage (modo privado estricto)
@@ -395,7 +397,29 @@ export function ejemplo(diasPedidos = 30, perfilReal = perfilVacio(), hoyTexto =
     };
     if (regla) perfil.ultimaRegla = aIso(n);
   }
-  return { perfil, entradas, tienda: tiendaVacia() };
+  const estado = { perfil, entradas, tienda: tiendaVacia(), predicciones: {} };
+  if (dias >= 30) prediccionesDeEjemplo(estado, hoyTexto);
+  return estado;
+}
+
+/**
+ * En la demostración, las apuestas que Stormy habría hecho: cada día pasado se predice solo con lo apuntado
+ * antes de ese día (como en la vida real), y los próximos 7 días con todo lo apuntado.
+ */
+function prediccionesDeEjemplo(estado, hoyTexto) {
+  const hoy = aNum(hoyTexto);
+  const todas = muestrasDe(estado);
+  const opciones = (hasta) => ({
+    muestras: todas.filter((m) => aNum(m.dia) < hasta), reglas: reglasDe(estado).filter((d) => aNum(d) < hasta),
+    duracion: estado.perfil.duracion, sigueCiclo: estado.perfil.sigueCiclo, hoy: aIso(hasta - 1),
+  });
+  const atras = Math.min(21, Object.keys(estado.entradas).length - 14);
+  for (let i = atras; i >= 1; i--) {
+    const n = hoy - i;
+    const p = new Motor(opciones(n)).pronostico(aIso(n));
+    estado.predicciones[aIso(n)] = { t: p.tiempo, f: Math.round(p.fiabilidad * 100) / 100, v: VERSION_ALGORITMO, h: aIso(n - 1) };
+  }
+  sellaPredicciones(estado, new Motor(opciones(hoy + 1)), hoyTexto, true);
 }
 
 // ---------- Ir directo al registro (avisos, alarma del calendario, acceso directo) ----------

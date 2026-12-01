@@ -16,8 +16,8 @@ export function domingoDe(hoy) {
  * Prepara el aviso del domingo `domingo` con el pronóstico de lunes a domingo siguientes.
  * @returns {null | {fecha: string, titulo: string, cuerpo: string}}
  */
-export function parteSemanal(motor, domingo, nombre = '') {
-  if (!motor.semanaFiable()) return null;
+export function parteSemanal(motor, domingo, nombre = '', fiable = motor.semanaFiable()) {
+  if (!fiable) return null;
   const lunes = aNum(domingo) + 1;
   const dias = motor.pronosticos(aIso(lunes), 7).map((p, i) => ({ ...p, ds: diaSemana(lunes + i) }));
 
