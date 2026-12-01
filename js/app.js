@@ -16,6 +16,7 @@ import {
 } from './tienda.js';
 import { capacidad, muestraAviso, pidePermiso, recogePendientes } from './avisos.js';
 import { faseLunar } from './cielo.js';
+import { domingoDe, parteSemanal } from './semana.js';
 import { GUIAS, ORDEN_GUIAS, detectaNavegador, enlaceChrome, esLocal, parametrosPermitidos } from './navegador.js';
 import {
   PARENTESCOS, RELACIONES, aCodigo, aCodigoCorto, aCopia, deCualquierCodigo, ofrecerTraspaso, tieneDatos, borrarTodo, cargar, casaDe, deCodigo, deCopia, diasPendientes, ejemplo, entradaVacia,
@@ -2548,6 +2549,7 @@ function alCambiar(ev) {
       p.avisoActivo = valor;
       if (valor) nativo('programarAviso', { hora: p.horaAviso, nombre: p.apodo });
       else nativo('cancelarAviso');
+      queueMicrotask(programaSemana);
     }
     else if (campo === 'sigueCiclo') {
       p.sigueCiclo = valor;
@@ -2654,6 +2656,21 @@ globalThis.stormyRecibe = (respuestas) => {
   if (ok) nativo('respuestasRecibidas', { dias });
   return dias;
 };
+// Parte semanal del domingo (20:30) en la app nativa: se prepara al abrir la app con el pronóstico del momento,
+// y solo si el pronóstico es fiable de verdad. Si deja de serlo o se apagan los avisos, se quita.
+const HORA_SEMANA = '20:30';
+function programaSemana() {
+  if (!NATIVO || demo) return;
+  const p = real.perfil;
+  const ahora = new Date();
+  let domingo = domingoDe(hoyIso());
+  const [h, m] = HORA_SEMANA.split(':').map(Number);
+  if (domingo === hoyIso() && ahora.getHours() * 60 + ahora.getMinutes() >= h * 60 + m) domingo = domingoDe(aIso(aNum(domingo) + 1));
+  const parte = p.alta && p.avisoActivo ? parteSemanal(motorDe(real), domingo, p.apodo) : null;
+  if (parte) nativo('programarSemana', { ...parte, hora: HORA_SEMANA });
+  else nativo('cancelarSemana');
+}
+
 globalThis.stormyAviso = (texto) => avisa(String(texto));
 globalThis.stormyAbrir = (que) => {
   if (que === 'registro') irAlRegistro();
@@ -2677,6 +2694,7 @@ document.addEventListener('visibilitychange', async () => {
   }
   ofreceRecuperacion();
   usaComodinSiToca();
+  programaSemana();
 });
 
 // Con el teclado abierto en el móvil, la ventana del chat sube para que el campo de texto siga a la vista.
@@ -2698,6 +2716,7 @@ pinta();
 if (!demo && real.perfil.alta && !real.perfil.recorrido && !PARAMETROS.has('hoja')) empiezaRecorrido();
 usaComodinSiToca();
 bonosPendientes();
+programaSemana();
 vuelcaPendientes().then(() => {
   // Si se abre directamente el registro (enlace del aviso), no se interrumpe con la oferta de días pendientes.
   if (!PARAMETROS.has('hoja')) setTimeout(ofreceRecuperacion, 400);

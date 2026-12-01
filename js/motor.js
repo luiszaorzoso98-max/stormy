@@ -51,6 +51,8 @@ const ENCOGE_SEMANA = 2.5;
 const ENCOGE_FASE = 4;
 const ENCOGE_MANANA = 3;
 export const PESO_ORIENTATIVO = 0.5;
+/** Cuándo el pronóstico es lo bastante bueno para el aviso del domingo (ver `semanaFiable`). */
+export const UMBRAL_SEMANA = { dias: 30, error: 0.8, cercano: 0.8, mejora: 0.1 };
 /** Diferencia mínima (en niveles) para dar por visible un factor automático. */
 export const UMBRAL_AUTOMATICO = 0.3;
 
@@ -202,6 +204,28 @@ export class Motor {
     }
     const n = this.dias;
     return { exacto: exactos / n, cercano: cercanos / n, error: error / n, dias: n };
+  }
+
+  /**
+   * Error de la apuesta más simple (la media de los demás días), con la misma validación dejando un día fuera.
+   * Sirve de vara de medir: el pronóstico solo es fiable «de verdad» si acierta claramente más que esto.
+   */
+  errorBase() {
+    if (this.dias < 2) return null;
+    const total = suma(this.muestras.map((m) => m.animo));
+    const n = this.dias;
+    return suma(this.muestras.map((m) => Math.abs((total - m.animo) / (n - 1) - m.animo))) / n;
+  }
+
+  /**
+   * ¿Merece la pena avisar de la semana? Hace falta un mes de datos, un error medio bajo y que el pronóstico
+   * mejore al menos un 10 % a la media de la casa. Si no, el aviso del domingo no se programa.
+   */
+  semanaFiable() {
+    if (this.dias < UMBRAL_SEMANA.dias) return false;
+    const p = this.precision();
+    const base = this.errorBase();
+    return !!p && p.error <= UMBRAL_SEMANA.error && p.cercano >= UMBRAL_SEMANA.cercano && p.error <= base * (1 - UMBRAL_SEMANA.mejora);
   }
 
   get mediaGeneral() {
